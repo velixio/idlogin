@@ -466,6 +466,9 @@ func (c *Client) StartIDPIntent(ctx context.Context, in Instance, idpID, success
 func (c *Client) RetrieveIDPIntent(ctx context.Context, in Instance, id, token string) (*Intent, error) {
 	var out struct {
 		IDPInformation struct {
+			OAuth struct {
+				AccessToken string `json:"accessToken"`
+			} `json:"oauth"`
 			IDPID    string `json:"idpId"`
 			UserID   string `json:"userId"`
 			UserName string `json:"userName"`
@@ -487,7 +490,8 @@ func (c *Client) RetrieveIDPIntent(ctx context.Context, in Instance, id, token s
 	if err := c.do(ctx, in, http.MethodPost, "/v2/idp_intents/"+esc(id), map[string]string{"idpIntentToken": token}, &out); err != nil {
 		return nil, err
 	}
-	it := &Intent{UserID: out.UserID, IDPID: out.IDPInformation.IDPID, ExtID: out.IDPInformation.UserID, ExtName: out.IDPInformation.UserName}
+	it := &Intent{UserID: out.UserID, IDPID: out.IDPInformation.IDPID, ExtID: out.IDPInformation.UserID, ExtName: out.IDPInformation.UserName,
+		AccessToken: out.IDPInformation.OAuth.AccessToken}
 	if h := out.AddHumanUser; h != nil {
 		it.Email, it.Verified = h.Email.Email, h.Email.IsVerified
 		it.Given, it.Family, it.Display, it.Username = h.Profile.GivenName, h.Profile.FamilyName, h.Profile.DisplayName, h.Username

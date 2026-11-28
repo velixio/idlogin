@@ -265,3 +265,13 @@ func TestIDPsFor(t *testing.T) {
 		t.Error("no auth request lost github")
 	}
 }
+
+func TestIDPEmailCheck(t *testing.T) {
+	for check, ok := range map[string]bool{"": true, "github": true, "gitlab": false} {
+		body := strings.Replace(brandsJSON, `{"key":"github","id":""}`, `{"key":"github","id":"456","email_check":"`+check+`"}`, 1)
+		_, err := LoadBrands(writeBrands(t, body))
+		if (err == nil) != ok {
+			t.Errorf("email_check %q: err = %v, want ok=%v", check, err, ok)
+		}
+	}
+}

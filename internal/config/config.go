@@ -164,6 +164,10 @@ type IDP struct {
 	// ExcludeClients lists OIDC client IDs whose sign-ins never see this IdP
 	// (e.g. an iOS app that must not offer Google or GitHub).
 	ExcludeClients []string `json:"exclude_clients,omitempty"`
+	// EmailCheck names a provider-specific check of the email address, for
+	// providers whose Zitadel IdP marks every email verified: "" (trust
+	// Zitadel) or "github" (ask GitHub's /user/emails).
+	EmailCheck string `json:"email_check,omitempty"`
 }
 
 // For reports whether the IdP may be used by an auth request of clientID.
@@ -311,6 +315,9 @@ func (b *Brand) prepare(dir string) error {
 	}
 	for i := range b.IDPs {
 		p := &b.IDPs[i]
+		if p.EmailCheck != "" && p.EmailCheck != "github" {
+			return fmt.Errorf("idps[%d] (%s): email_check %q must be empty or \"github\"", i, p.Key, p.EmailCheck)
+		}
 		if p.Label == "" {
 			switch p.Key {
 			case "google":

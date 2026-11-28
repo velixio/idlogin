@@ -242,6 +242,9 @@ type Intent struct {
 	Family   string
 	Display  string
 	Username string
+	// AccessToken is the provider's OAuth access token. A secret: it is never
+	// logged or stored, only used for the request that checks the email.
+	AccessToken string `json:"-"`
 }
 
 // PasswordComplexity is the instance's password policy.

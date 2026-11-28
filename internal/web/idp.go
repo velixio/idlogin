@@ -121,6 +121,10 @@ func (s *Server) handleIDPCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(it.Email))
+	if idp.EmailCheck == "github" {
+		// Zitadel marks every GitHub email verified without checking.
+		it.Verified = email != "" && s.githubEmailVerified(ctx, it.AccessToken, email)
+	}
 	uid := it.UserID
 	link := zitadel.IDPLink{IDPID: it.IDPID, UserID: it.ExtID, UserName: it.ExtName}
 	if uid == "" {
