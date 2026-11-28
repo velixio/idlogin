@@ -161,6 +161,15 @@ type IDP struct {
 	Key   string `json:"key"`   // google, github, or any other short name
 	ID    string `json:"id"`    // Zitadel IdP ID; empty disables the button
 	Label string `json:"label"` // defaults to Google / GitHub / key
+	// ExcludeClients lists OIDC client IDs whose sign-ins never see this IdP
+	// (e.g. an iOS app that must not offer Google or GitHub).
+	ExcludeClients []string `json:"exclude_clients,omitempty"`
+}
+
+// For reports whether the IdP may be used by an auth request of clientID.
+// An empty clientID (no auth request) is never excluded.
+func (p IDP) For(clientID string) bool {
+	return clientID == "" || !slices.Contains(p.ExcludeClients, clientID)
 }
 
 // Brand is one customer-facing sign-in site (one Zitadel instance).
@@ -402,6 +411,23 @@ func (b *Brand) IDP(key string) (IDP, bool) {
 		}
 	}
 	return IDP{}, false
+}
+
+// IDPFor is IDP restricted to the IdPs offered to an OIDC client.
+func (b *Brand) IDPFor(key, clientID string) (IDP, bool) {
+	p, ok := b.IDP(key)
+	return p, ok && p.For(clientID)
+}
+
+// IDPsFor lists the enabled IdPs offered to an OIDC client.
+func (b *Brand) IDPsFor(clientID string) []IDP {
+	var out []IDP
+	for _, p := range b.EnabledIDPs() {
+		if p.For(clientID) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // EnabledIDPs lists the IdPs with an ID.

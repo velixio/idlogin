@@ -128,7 +128,7 @@ func (s *Server) emailView(f *flow, b *config.Brand) view {
 		Title:       "Sign in or create your account",
 		Description: "Enter your email. We will ask for your password if you have set one, or email you a code.",
 		CSRF:        f.CSRF, AuthRequest: f.AuthRequest, Email: f.Email, Remember: f.Remember, Signup: f.Signup,
-		IDPs: b.EnabledIDPs(),
+		IDPs: b.IDPsFor(f.ClientID),
 	}
 	if !b.RegistrationEnabled {
 		v.Title = "Sign in to " + b.Name

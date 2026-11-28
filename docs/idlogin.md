@@ -342,7 +342,7 @@ file. Unknown fields are rejected.
 | `return_urls` | Allowlisted return URL prefixes (scheme, host, port exact; path segment prefix) for `/reset?return=` and logout |
 | `registration_enabled` | Unknown addresses may sign up (by code, or via an IdP) |
 | `org_id` | Organization for new users; empty = the login client's organization |
-| `idps` | `[{key, id, label}]`; a button appears when `id` (a Zitadel IdP ID) is set. `google`/`github` get icons |
+| `idps` | `[{key, id, label, exclude_clients}]`; a button appears when `id` (a Zitadel IdP ID) is set. `google`/`github` get icons. `exclude_clients` lists OIDC client IDs that never see the button: it is hidden, `POST /login/idp` and the callback refuse it for those clients (e.g. an iOS app that must not offer Google or GitHub, App Store guideline 4.8). Flows without an auth request are never excluded |
 
 The look is a dark theme (`internal/web/static/app.css`) with the Geist and
 Fraunces fonts; change the stylesheet in a fork if you need another one.

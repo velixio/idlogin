@@ -746,3 +746,43 @@ func TestTOTPDoesNotCarryOverToAnotherAccount(t *testing.T) {
 	p = b.post(p, "/login/totp", url.Values{"otp": {"111222"}})
 	mustContain(t, p, "That code is not right.")
 }
+
+func TestIDPExcludedClients(t *testing.T) {
+	idps := []config.IDP{{Key: "google", ID: "idp-google", ExcludeClients: []string{"ios"}}, {Key: "github", ID: "idp-github"}}
+	t.Run("button hidden for the excluded client only", func(t *testing.T) {
+		e := newEnv(t, brandCfg{IDPs: idps})
+		p := e.browser().start(e.z.newAuthRequest("ios", nil, nil, ""))
+		mustContain(t, p, "GitHub")
+		if strings.Contains(p.body, "Google") {
+			t.Fatal("excluded provider shown")
+		}
+		mustContain(t, e.browser().start(e.z.newAuthRequest("web", nil, nil, "")), "Google", "GitHub")
+	})
+	t.Run("start refused for the excluded client", func(t *testing.T) {
+		e := newEnv(t, brandCfg{IDPs: idps})
+		b := e.browser()
+		p := b.start(e.z.newAuthRequest("ios", nil, nil, ""))
+		p = b.post(p, "/login/idp", url.Values{"provider": {"google"}})
+		if strings.HasPrefix(p.location, "https://idp.test/") {
+			t.Fatalf("intent started: %q", p.location)
+		}
+		mustContain(t, p, `action="/login/email"`)
+		if p = b.post(p, "/login/idp", url.Values{"provider": {"github"}}); !strings.HasPrefix(p.location, "https://idp.test/") {
+			t.Fatalf("allowed provider refused: %d %q", p.status, p.location)
+		}
+	})
+	t.Run("callback refused when the client became excluded", func(t *testing.T) {
+		e := newEnv(t, brandCfg{IDPs: []config.IDP{{Key: "google", ID: "idp-google"}}})
+		e.z.addUser("g@example.com", "Secret-123", true)
+		b := e.browser()
+		p := b.start(e.z.newAuthRequest("ios", nil, nil, ""))
+		p = b.post(p, "/login/idp", url.Values{"provider": {"google"}})
+		u, _ := url.Parse(p.location)
+		brandForTest(t, e).IDPs[0].ExcludeClients = []string{"ios"}
+		id, tok := e.z.finishIntent(zitadel.Intent{IDPID: "idp-google", ExtID: "g-x", Email: "g@example.com", Verified: true})
+		p = b.get(u.Query().Get("success") + "&id=" + url.QueryEscape(id) + "&token=" + url.QueryEscape(tok))
+		if p.status == http.StatusSeeOther || e.z.sessionCount() != 0 || len(e.z.links) != 0 {
+			t.Fatalf("callback completed: %d %q", p.status, p.location)
+		}
+	})
+}

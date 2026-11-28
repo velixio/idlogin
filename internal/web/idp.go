@@ -17,7 +17,7 @@ func (s *Server) handleIDPStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := brandOf(r)
-	idp, ok := b.IDP(r.PostFormValue("provider"))
+	idp, ok := b.IDPFor(r.PostFormValue("provider"), f.ClientID)
 	if !ok || f.Step != stepEmail {
 		s.toStep(w, r, f)
 		return
@@ -96,7 +96,14 @@ func (s *Server) handleIDPCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id, token := q.Get("id"), q.Get("token")
 	f.IDPState = ""
-	idp, _ := b.IDP(f.IDPKey)
+	idp, ok := b.IDPFor(f.IDPKey, f.ClientID)
+	if !ok {
+		// Removed or excluded for this client since the flow started.
+		f.IDPKey, f.Step = "", stepEmail
+		s.saveFlow(w, b, f)
+		s.toStep(w, r, f)
+		return
+	}
 	it, err := s.api.RetrieveIDPIntent(ctx, in, id, token)
 	if err != nil {
 		s.saveFlow(w, b, f)
