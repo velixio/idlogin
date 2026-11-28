@@ -627,6 +627,7 @@ func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
 	}
 	f.EmailProven = true
 	f.CodeID = ""
+	f.OfferPW = false
 	switch f.CodeKind {
 	case kindVerify:
 		// First factor (and TOTP) already done; the session is in the flow.
@@ -638,6 +639,9 @@ func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.UserID = uid
+		f.OfferPW = true // a new account has no password
+	case kindSignin:
+		f.OfferPW = s.wantsPasswordOffer(r, f)
 	}
 	res, err := s.codeSession(ctx, b, f.UserID, s.lifetime(f))
 	if err != nil {
@@ -649,6 +653,17 @@ func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.complete(w, r, f, res)
+}
+
+// wantsPasswordOffer reports whether a user who just signed in by code and
+// has no password should be offered one. Review users never are; a failed
+// lookup just skips the offer.
+func (s *Server) wantsPasswordOffer(r *http.Request, f *flow) bool {
+	if f.Review || f.AuthRequest == "" || f.UserID == "" {
+		return false
+	}
+	methods, err := s.api.AuthMethods(r.Context(), instance(brandOf(r)), f.UserID)
+	return err == nil && !slices.Contains(methods, zitadel.MethodPassword)
 }
 
 // codeSession creates a Zitadel session for a user who has just proven
@@ -875,6 +890,9 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, f *flow, res *
 			s.stepFailure(w, r, err)
 		}
 		return
+	}
+	if next == "" && f.OfferPW && f.AuthRequest != "" && !f.Review {
+		next = stepSetPassword
 	}
 	if next != "" {
 		f.Step = next

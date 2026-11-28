@@ -77,6 +77,16 @@ binary and applied at start.
 - **Existing active user with a password.** A password step with a "Forgot
   password?" link and an "Email me a code instead" button.
 - **Existing active user without a password.** A code is emailed at once.
+  The IdP buttons come first on the screen, the code is the last option.
+- **Offer a password after a code.** After a successful email-code sign-in
+  or sign-up, a user without a password sees an optional "Choose a password
+  for next time" step (password, confirm, "Not now"). It comes after TOTP and
+  email verification, just before consent or the final redirect. "Save
+  password" sets it like a reset does (a Zitadel-returned reset code, nothing
+  is mailed) and continues; "Not now" only continues. It is skipped for users
+  who have a password, after password or IdP sign-in, for the review
+  organization, and for native JSON API sign-ins; it is only reachable
+  right after that flow's code (a flow step), with the usual CSRF token.
 - **Unknown email, registration open.** A code is emailed. The account is
   created only after the code succeeds: email verified, no password, and the
   email-code factor added. Then the user is signed in.
@@ -291,6 +301,7 @@ own routes):
 | `GET,POST /login/password` | Password step (or "Email me a code instead") |
 | `GET,POST /login/code` | Email code (sign-in, sign-up, email verification), resend |
 | `GET,POST /login/totp` | Authenticator code |
+| `GET,POST /login/set-password` | Optional password after a code sign-in (Save / Not now) |
 | `GET,POST /login/approve` | Native app: approve a browser sign-in from the last 24 hours |
 | `POST /login/restart` | "Use a different email" |
 | `POST /login/idp`, `GET /login/idp/callback`, `GET /login/idp/failure` | IdP intents |

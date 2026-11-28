@@ -189,7 +189,9 @@ func TestCustomerFlowUnchangedWithReviewHook(t *testing.T) {
 	if e.mail.count() != 1 {
 		t.Fatalf("mails sent: %d", e.mail.count())
 	}
-	mustCallback(t, b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "customer@example.com")}}), ar)
+	p = b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "customer@example.com")}})
+	mustContain(t, p, "Choose a password for next time") // customers get the offer
+	mustCallback(t, b.post(p, "/login/set-password", url.Values{"action": {"skip"}}), ar)
 	if len(fc.callList()) != 0 {
 		t.Fatal("checker called for a customer")
 	}
@@ -202,7 +204,8 @@ func TestHookOffWhenUnconfigured(t *testing.T) {
 	if e.mail.count() != 1 {
 		t.Fatalf("mails sent: %d", e.mail.count())
 	}
-	mustCallback(t, b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "reviewer@example.com")}}), ar)
+	p = b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "reviewer@example.com")}})
+	mustCallback(t, b.post(p, "/login/set-password", url.Values{"action": {"skip"}}), ar)
 	if len(fc.callList()) != 0 {
 		t.Fatal("checker called")
 	}

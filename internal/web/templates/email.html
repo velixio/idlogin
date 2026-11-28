@@ -1,4 +1,8 @@
 {{define "content"}}
+{{if .IDPs}}<div class="button-row">{{range .IDPs}}
+<form method="post" action="/login/idp">{{template "hidden" $}}<button class="button button-ghost" id="social-{{.Key}}" type="submit" name="provider" value="{{.Key}}">{{icon .Key}}<span>{{.Label}}</span></button></form>{{end}}
+</div>
+<div class="separator">Or use your email</div>{{end}}
 <form method="post" action="/login/email" class="stack" novalidate>
 {{template "hidden" .}}
 <div class="field">
@@ -8,8 +12,4 @@
 <label class="check-row"><input id="remember" name="remember" type="checkbox" value="on"{{if .Remember}} checked{{end}}>Keep me signed in for 30 days</label>
 <button class="button button-primary" type="submit">Continue</button>
 </form>
-{{if .IDPs}}<div class="separator">Or continue with</div>
-<div class="button-row">{{range .IDPs}}
-<form method="post" action="/login/idp">{{template "hidden" $}}<button class="button button-ghost" id="social-{{.Key}}" type="submit" name="provider" value="{{.Key}}">{{icon .Key}}<span>{{.Label}}</span></button></form>{{end}}
-</div>{{end}}
 {{end}}

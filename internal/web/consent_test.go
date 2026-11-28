@@ -60,6 +60,7 @@ func TestConsentFreshLoginAndSignupWaitForAllow(t *testing.T) {
 			p := b.post(b.start(ar), "/login/email", url.Values{"email": {"pw@example.com"}})
 			if signup {
 				p = b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "pw@example.com")}})
+				p = b.post(p, "/login/set-password", url.Values{"action": {"skip"}})
 			} else {
 				p = b.post(p, "/login/password", url.Values{"password": {"Secret-123"}, "action": {"password"}})
 			}
