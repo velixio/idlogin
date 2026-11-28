@@ -26,13 +26,13 @@ func TestSignupByCode(t *testing.T) {
 	code := e.mail.lastCode(t, "new.person@example.com")
 	p = b.post(p, "/login/code", url.Values{"code": {code}, "action": {"verify"}})
 	mustContain(t, p, "Choose a password for next time")
-	p = b.post(p, "/login/set-password", url.Values{"action": {"skip"}})
+	p = b.post(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}})
 	cb := mustCallback(t, p, ar)
 	if cb.Query().Has("remember_me") {
 		t.Fatal("remember_me without the box ticked")
 	}
 	u := e.z.user("new.person@example.com")
-	if u == nil || !u.Human.Email.IsVerified || u.password != "" || !u.otpEmail || u.Human.Profile.GivenName != "new.person" {
+	if u == nil || !u.Human.Email.IsVerified || u.password != "Secret-123" || !u.otpEmail || u.Human.Profile.GivenName != "new.person" {
 		t.Fatalf("user: %+v", u)
 	}
 }
@@ -68,7 +68,7 @@ func TestPasswordlessUserGetsCodeImmediately(t *testing.T) {
 		t.Fatal("existing user told a code creates an account")
 	}
 	p = b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "code@example.com")}})
-	p = b.post(p, "/login/set-password", url.Values{"action": {"skip"}})
+	p = b.post(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}})
 	mustCallback(t, p, ar)
 }
 
@@ -109,7 +109,7 @@ func TestWrongCodeFiveTimesKillsCode(t *testing.T) {
 	p = b.post(p, "/login/code", url.Values{"action": {"resend"}})
 	mustContain(t, p, "A new code is on its way.")
 	p = b.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "code@example.com")}})
-	p = b.post(p, "/login/set-password", url.Values{"action": {"skip"}})
+	p = b.post(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}})
 	mustCallback(t, p, ar)
 }
 
@@ -377,7 +377,7 @@ func TestUnverifiedEmailRequiresCode(t *testing.T) {
 	ar = e.z.newAuthRequest("web", nil, nil, "")
 	p = b2.post(b2.start(ar), "/login/email", url.Values{"email": {"unverified2@example.com"}})
 	p = b2.post(p, "/login/code", url.Values{"code": {e.mail.lastCode(t, "unverified2@example.com")}})
-	p = b2.post(p, "/login/set-password", url.Values{"action": {"skip"}})
+	p = b2.post(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}})
 	mustCallback(t, p, ar)
 	if !e.z.user("unverified2@example.com").Human.Email.IsVerified {
 		t.Fatal("code sign-in did not verify the email")

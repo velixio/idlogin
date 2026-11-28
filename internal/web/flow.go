@@ -20,7 +20,7 @@ const (
 	stepTOTP        = "totp"
 	stepReset       = "reset"
 	stepResetCode   = "reset_code"
-	stepSetPassword = "set_password" // optional: after a code sign-in, offer a password
+	stepSetPassword = "set_password" // required: after a code sign-in of a user without a password
 	stepConsent     = "consent"
 	stepApprove     = "approve" // native app: one click on a recent browser session
 )
