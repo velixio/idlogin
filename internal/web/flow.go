@@ -14,14 +14,15 @@ import (
 
 // Steps of a flow.
 const (
-	stepEmail     = "email"
-	stepPassword  = "password"
-	stepCode      = "code"
-	stepTOTP      = "totp"
-	stepReset     = "reset"
-	stepResetCode = "reset_code"
-	stepConsent   = "consent"
-	stepApprove   = "approve" // native app: one click on a recent browser session
+	stepEmail       = "email"
+	stepPassword    = "password"
+	stepCode        = "code"
+	stepTOTP        = "totp"
+	stepReset       = "reset"
+	stepResetCode   = "reset_code"
+	stepSetPassword = "set_password" // required: after a code sign-in of a user without a password
+	stepConsent     = "consent"
+	stepApprove     = "approve" // native app: one click on a recent browser session
 )
 
 // Code purposes.
@@ -53,6 +54,7 @@ type flow struct {
 	Review      bool   `json:"rv,omitempty"` // review organization user: the code is checked externally, nothing is mailed
 	EmailProven bool   `json:"ep,omitempty"` // this flow proved ownership of Email
 	ResetOK     bool   `json:"ro,omitempty"` // reset code verified; only the new password is missing
+	OfferPW     bool   `json:"op,omitempty"` // a code sign-in of a user without a password finished: offer one before completing
 	// TOTPFor records the user and Zitadel session a TOTP check (or the
 	// finding that none is needed) was made for, as totpKey(user, session).
 	// A bare flag would let a TOTP passed for one account count for another
@@ -187,6 +189,8 @@ func stepPath(step string) string {
 		return "/reset"
 	case stepResetCode:
 		return "/reset/code"
+	case stepSetPassword:
+		return "/login/set-password"
 	case stepConsent:
 		return "/login/consent"
 	case stepApprove:

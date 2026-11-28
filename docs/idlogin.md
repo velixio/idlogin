@@ -77,6 +77,17 @@ binary and applied at start.
 - **Existing active user with a password.** A password step with a "Forgot
   password?" link and an "Email me a code instead" button.
 - **Existing active user without a password.** A code is emailed at once.
+  The IdP buttons come first on the screen, the code is the last option.
+- **A password after a code.** After a successful email-code sign-in
+  or sign-up, a user without a password must choose one on a "Choose a
+  password for next time" step (password and confirm; there is no skip, and
+  the sign-in finishes only once it is saved). It comes after TOTP and
+  email verification, just before consent or the final redirect. "Save
+  password" sets it like a reset does (a Zitadel-returned reset code, nothing
+  is mailed) and continues. It is skipped for users
+  who have a password, after password or IdP sign-in, for the review
+  organization, and for native JSON API sign-ins; it is only reachable
+  right after that flow's code (a flow step), with the usual CSRF token.
 - **Unknown email, registration open.** A code is emailed. The account is
   created only after the code succeeds: email verified, no password, and the
   email-code factor added. Then the user is signed in.
@@ -93,7 +104,7 @@ binary and applied at start.
   for "change password" links from products.
 - **Google / GitHub / generic OIDC.** Zitadel IdP intents. When the provider
   says the email is verified, the identity is linked to the existing user with
-  that email. Otherwise the user is created if registration is open.
+  that email. Otherwise the user is created if registration is open. GitHub's "verified" is only trusted after `email_check` (see Implementation notes).
 - **SSO.** If a valid session already exists in this browser and
   `prompt`/`max_age` allow it, the auth request is finalised without asking
   again.
@@ -261,6 +272,15 @@ without SMTP.
   provider email, → the neutral error. An unverified email never links or
   creates: otherwise someone could pre-create an account under another
   person's address with their own provider login attached.
+- **GitHub email check.** Zitadel's GitHub provider marks every email
+  verified without asking GitHub. With `"email_check": "github"` on the IdP,
+  the callback instead calls `GET https://api.github.com/user/emails` with
+  the provider access token (read from the intent's `idpInformation.oauth`;
+  5 s timeout, 64 KiB cap, never logged or stored) and treats the email as
+  verified only when that exact address is listed with `verified: true`. Any
+  error means not verified: no link, no sign-up (neutral error), while an
+  already linked identity still signs in. The GitHub IdP in Zitadel must
+  request the scopes `user:email` and `read:user`, or the list is empty.
 - **Limits** (per brand): 5 codes per address per hour, 30 per IP per hour;
   5 attempts per code; password 10 per account and 50 per IP per 15 minutes;
   60 email lookups and 60 code checks per IP per 15 minutes; TOTP 10 per
@@ -282,6 +302,7 @@ own routes):
 | `GET,POST /login/password` | Password step (or "Email me a code instead") |
 | `GET,POST /login/code` | Email code (sign-in, sign-up, email verification), resend |
 | `GET,POST /login/totp` | Authenticator code |
+| `GET,POST /login/set-password` | Required password after a code sign-in of a user without one |
 | `GET,POST /login/approve` | Native app: approve a browser sign-in from the last 24 hours |
 | `POST /login/restart` | "Use a different email" |
 | `POST /login/idp`, `GET /login/idp/callback`, `GET /login/idp/failure` | IdP intents |
@@ -342,7 +363,7 @@ file. Unknown fields are rejected.
 | `return_urls` | Allowlisted return URL prefixes (scheme, host, port exact; path segment prefix) for `/reset?return=` and logout |
 | `registration_enabled` | Unknown addresses may sign up (by code, or via an IdP) |
 | `org_id` | Organization for new users; empty = the login client's organization |
-| `idps` | `[{key, id, label}]`; a button appears when `id` (a Zitadel IdP ID) is set. `google`/`github` get icons |
+| `idps` | `[{key, id, label, exclude_clients}]`; a button appears when `id` (a Zitadel IdP ID) is set. `google`/`github` get icons. `exclude_clients` lists OIDC client IDs that never see the button: it is hidden, `POST /login/idp` and the callback refuse it for those clients (e.g. an iOS app that must not offer Google or GitHub, App Store guideline 4.8). Flows without an auth request are never excluded. `email_check`: `""` or `"github"`; `github` verifies the email with GitHub's API instead of Zitadel's always-true flag (the Zitadel IdP needs scopes `user:email`, `read:user`) |
 
 The look is a dark theme (`internal/web/static/app.css`) with the Geist and
 Fraunces fonts; change the stylesheet in a fork if you need another one.

@@ -234,3 +234,44 @@ func TestReviewKeyFileValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestIDPsFor(t *testing.T) {
+	body := strings.Replace(brandsJSON, `{"key":"github","id":""}`,
+		`{"key":"github","id":"456","exclude_clients":["ios-1"]},{"key":"apple","id":"789","exclude_clients":["ios-1","ios-2"]}`, 1)
+	bs, err := LoadBrands(writeBrands(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bs.All[0]
+	keys := func(client string) string {
+		var k []string
+		for _, p := range b.IDPsFor(client) {
+			k = append(k, p.Key)
+		}
+		return strings.Join(k, ",")
+	}
+	for client, want := range map[string]string{"": "google,github,apple", "web": "google,github,apple", "ios-1": "google", "ios-2": "google,github"} {
+		if got := keys(client); got != want {
+			t.Errorf("IDPsFor(%q) = %q, want %q", client, got, want)
+		}
+	}
+	if _, ok := b.IDPFor("github", "ios-1"); ok {
+		t.Error("excluded client got github")
+	}
+	if _, ok := b.IDPFor("github", "web"); !ok {
+		t.Error("other client lost github")
+	}
+	if _, ok := b.IDPFor("github", ""); !ok {
+		t.Error("no auth request lost github")
+	}
+}
+
+func TestIDPEmailCheck(t *testing.T) {
+	for check, ok := range map[string]bool{"": true, "github": true, "gitlab": false} {
+		body := strings.Replace(brandsJSON, `{"key":"github","id":""}`, `{"key":"github","id":"456","email_check":"`+check+`"}`, 1)
+		_, err := LoadBrands(writeBrands(t, body))
+		if (err == nil) != ok {
+			t.Errorf("email_check %q: err = %v, want ok=%v", check, err, ok)
+		}
+	}
+}

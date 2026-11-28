@@ -68,6 +68,8 @@ func TestE2E(t *testing.T) {
 			t.Fatal("user exists before the code was entered")
 		}
 		p = b.submit(p, "/login/code", url.Values{"code": {s.code(email)}, "action": {"verify"}})
+		must(t, p, "Choose a password for next time")
+		p = b.submit(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}})
 		signedIn(t, p, email)
 		if b.visited("remember_me=1") {
 			t.Error("remember_me without the box ticked")
@@ -111,7 +113,8 @@ func TestE2E(t *testing.T) {
 		if strings.Contains(p.body, "creates your account") {
 			t.Fatal("existing user told the code creates an account")
 		}
-		signedIn(t, b.submit(p, "/login/code", url.Values{"code": {s.code(email)}}), email)
+		p = b.submit(p, "/login/code", url.Values{"code": {s.code(email)}})
+		signedIn(t, b.submit(p, "/login/set-password", url.Values{"password": {"Secret-123"}, "password_confirm": {"Secret-123"}}), email)
 	})
 
 	t.Run("password to code switch", func(t *testing.T) {

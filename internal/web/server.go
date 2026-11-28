@@ -110,6 +110,7 @@ type Server struct {
 	mux        *http.ServeMux
 	review     *review.Checker // nil: no review organization
 	reviewOrg  string
+	githubAPI  string // base URL of the GitHub API; tests point it elsewhere
 
 	jwksMu sync.Mutex
 	jwks   map[string]jwksEntry
@@ -133,7 +134,7 @@ func New(o Options) (*Server, error) {
 	s := &Server{
 		brands: o.Brands, api: o.API, store: o.Store, mail: o.Mailer, sealer: sealer,
 		codeKey: seal.DeriveKey(o.CookieKey, "codes"), trustProxy: o.TrustProxy,
-		log: o.Logger, now: o.Now, limits: DefaultLimits, jwks: map[string]jwksEntry{},
+		log: o.Logger, now: o.Now, limits: DefaultLimits, githubAPI: githubAPI, jwks: map[string]jwksEntry{},
 	}
 	if o.Limits != nil {
 		s.limits = *o.Limits
@@ -172,6 +173,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /login/code", s.handleCode)
 	m.HandleFunc("GET /login/totp", s.handleTOTPPage)
 	m.HandleFunc("POST /login/totp", s.handleTOTP)
+	m.HandleFunc("GET /login/set-password", s.handleSetPasswordPage)
+	m.HandleFunc("POST /login/set-password", s.handleSetPassword)
 	m.HandleFunc("POST /login/restart", s.handleRestart)
 	m.HandleFunc("GET /login/consent", s.handleConsentPage)
 	m.HandleFunc("POST /login/consent", s.handleConsent)
