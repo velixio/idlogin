@@ -444,8 +444,6 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	b := brandOf(r)
-	ctx := r.Context()
 	if f.Step != stepPassword {
 		s.toStep(w, r, f)
 		return
@@ -454,32 +452,55 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		s.startCode(w, r, f, kindSignin, f.UserID, "password")
 		return
 	}
-	password := r.PostFormValue("password")
-	render := func(status int, msg string) {
+	res, msg, err := s.checkPassword(r, f, r.PostFormValue("password"))
+	if err != nil {
+		s.failure(w, r, err, "password check")
+		return
+	}
+	if msg != "" {
+		status := http.StatusOK
+		if msg == msgPasswordLimited {
+			status = http.StatusTooManyRequests
+		}
 		v := s.passwordView(f)
 		v.Error = msg
 		s.render(w, r, status, "password", v)
-	}
-	if password == "" || len(password) > 512 {
-		render(http.StatusOK, "Enter your password.")
 		return
+	}
+	s.complete(w, r, f, res)
+}
+
+// Results of checkPassword. The pages show them as they are; the JSON API maps
+// them to error codes.
+const (
+	msgPasswordEmpty   = "Enter your password."
+	msgPasswordLimited = "Too many attempts. Try again in a few minutes, or get a code by email."
+	msgPasswordWrong   = "That password is not right."
+)
+
+// checkPassword spends one password attempt for the flow's user, under the
+// per-account and per-IP limits, and returns the new Zitadel session. It
+// returns the message to show instead when the password is missing, limited
+// or wrong; err is set only for provider failures.
+func (s *Server) checkPassword(r *http.Request, f *flow, password string) (*zitadel.SessionResult, string, error) {
+	b := brandOf(r)
+	ctx := r.Context()
+	if password == "" || len(password) > 512 {
+		return nil, msgPasswordEmpty, nil
 	}
 	if ok, err := s.store.Allow(ctx,
 		s.limit(s.limits.PasswordPerAccount, "pw:user:"+b.ID+":"+f.UserID),
 		s.limit(s.limits.PasswordPerIP, "pw:ip:"+s.clientIP(r))); err != nil || !ok {
-		render(http.StatusTooManyRequests, "Too many attempts. Try again in a few minutes, or get a code by email.")
-		return
+		return nil, msgPasswordLimited, nil
 	}
 	res, err := s.api.CreateSession(ctx, instance(b), zitadel.Checks{UserID: f.UserID, Password: password}, s.lifetime(f))
 	if err != nil {
 		if zitadel.IsRejected(err) {
-			render(http.StatusOK, "That password is not right.")
-			return
+			return nil, msgPasswordWrong, nil
 		}
-		s.failure(w, r, err, "password check")
-		return
+		return nil, "", err
 	}
-	s.complete(w, r, f, res)
+	return res, "", nil
 }
 
 func (s *Server) lifetime(f *flow) time.Duration {

@@ -125,7 +125,7 @@ binary and applied at start.
 
 ## Native JSON API
 
-A first-party native app can show its own email and code screens instead of
+A first-party native app can show its own email, password and code screens instead of
 opening a browser. It is off unless the brand lists the app's client ID in
 `native_api_clients`, and the app must be registered as native in Zitadel.
 
@@ -137,25 +137,41 @@ opening a browser. It is off unless the brand lists the app's client ID in
 
 | Route | Body | Success |
 |---|---|---|
-| `POST /login/native/start` | `{auth_request, email}` | `{step: "code", flow}` |
+| `POST /login/native/start` | `{auth_request, email, methods?}` | `{step: "password", flow}` or `{step: "code", flow}` |
+| `POST /login/native/password` | `{flow, password}` | `{step: "done", callback}`, `{step: "totp", flow}` or `{step: "code", flow}` |
 | `POST /login/native/resend` | `{flow}` | `{step: "code", flow}` |
 | `POST /login/native/code` | `{flow, code}` | `{step: "done", callback}`, `{step: "totp", flow}` or `{step: "code", flow}` |
 | `POST /login/native/totp` | `{flow, code}` | `{step: "done", callback}` |
 
 Failures are `{error}` with `invalid_email`, `rate_limited` (429, `Retry-After`),
-`wrong_code`, `code_locked`, `code_expired`, `unavailable`, `expired`,
-`client_not_allowed`, `send_failed` or `temporary`. Apps translate these codes;
-the server sends no display text. Keep each response's `flow` and discard the old one.
+`wrong_code`, `wrong_password`, `code_locked`, `code_expired`, `unavailable`,
+`expired`, `client_not_allowed`, `send_failed` or `temporary`. Apps translate these
+codes; the server sends no display text. Keep each response's `flow` and discard the
+old one. A route given a flow at another step answers `expired`.
+
+**Passwords.** `methods` lists what the app can show. With `"password"` in it, an
+active account that has a password gets `{step: "password", flow}` and no email,
+just as the email page leads to the password page. Every other address, and any
+request without `"password"`, gets an email code as before. Review logins and the
+review organization stay code-only. The password check, its 10-per-account and
+50-per-IP limits (shared with the password page) and Zitadel's own lockout policy
+are those of the page: a wrong or empty password is `wrong_password`, the limit is
+`rate_limited`, and an account Zitadel has locked gets `unavailable` on the next
+start. TOTP and email verification follow as after a code. `resend` on a password
+step is "send me a code instead": it mails a sign-in code and answers
+`{step: "code", flow}`.
 
 Differences from the pages:
 
-- Every account gets an email code, including accounts with a password. An email
-  code already proves as much as a password reset. TOTP is still required.
+- An app that does not list `"password"` gets an email code for every account,
+  including accounts with a password. An email code already proves as much as a
+  password reset. TOTP is still required.
+- A code sign-in finishes without the pages' required "Choose a password" step.
 - A consent prompt adds no step, since the allowlist names first-party apps that
   show their own agreement.
 - No cookies and no browser session. Requests with `Origin`, `Referer` or
   `Sec-Fetch-Site`, or without a JSON content type, get 403.
-- Code storage, attempt counters and rate limits are the same.
+- Code storage, the password check, attempt counters and rate limits are the same.
 
 **Review logins.** App store reviewers cannot read a mailbox.
 `native_review_logins_file` names a JSON file, `[{"email": ..., "code": "123456"}]`.

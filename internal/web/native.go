@@ -15,9 +15,13 @@ import (
 // email and code screens. The app starts a normal OIDC request with PKCE and
 // reads the auth request ID from the redirect; the response here carries the
 // callback URL the browser would have been sent to, and the app redeems it
-// with its PKCE verifier. Everyone gets an email code, even with a password:
-// these apps never ask for one. TOTP is still enforced. It uses the same code
-// store, attempt counters and rate limits as the pages, and no cookies.
+// with its PKCE verifier. An app that lists "password" in its start methods
+// gets a password step for an account that has a password, as on the pages
+// (review accounts and review logins excepted), and can switch that step to an
+// email code with resend; everyone else gets an email code. TOTP is still
+// enforced; the pages' required set-password step is not. It uses the same
+// code store, password check, attempt counters and rate limits as the pages,
+// and no cookies.
 const nativePrefix = "/login/native/"
 
 // Error codes of the API. Apps translate them; the server sends no display text.
@@ -25,6 +29,7 @@ const (
 	nativeInvalidEmail     = "invalid_email"
 	nativeRateLimited      = "rate_limited"
 	nativeWrongCode        = "wrong_code"
+	nativeWrongPassword    = "wrong_password"
 	nativeCodeLocked       = "code_locked"
 	nativeCodeExpired      = "code_expired"
 	nativeUnavailable      = "unavailable"
@@ -104,10 +109,10 @@ func nativeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // nativeFlow opens the flow a request continues and checks its step and client.
-func (s *Server) nativeFlow(w http.ResponseWriter, r *http.Request, sealed, step string) (*flow, bool) {
+func (s *Server) nativeFlow(w http.ResponseWriter, r *http.Request, sealed string, steps ...string) (*flow, bool) {
 	b := brandOf(r)
 	var f flow
-	if s.sealer.Open(nativeFlowPurpose(b), sealed, &f) != nil || f.Step != step || !f.Native {
+	if s.sealer.Open(nativeFlowPurpose(b), sealed, &f) != nil || !slices.Contains(steps, f.Step) || !f.Native {
 		nativeFail(w, nativeExpired)
 		return nil, false
 	}
@@ -141,11 +146,13 @@ func (s *Server) sendNativeCode(r *http.Request, f *flow, kind string) error {
 	return s.sendCode(r, f, kind, f.UserID, true)
 }
 
-// handleNativeStart begins sign-in for an email and sends its first code.
+// handleNativeStart begins sign-in for an email: the password step when the
+// app offers it and the account has a password, otherwise its first code.
 func (s *Server) handleNativeStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		AuthRequest string `json:"auth_request"`
-		Email       string `json:"email"`
+		AuthRequest string   `json:"auth_request"`
+		Email       string   `json:"email"`
+		Methods     []string `json:"methods"`
 	}
 	if !nativeBody(w, r, &in) {
 		return
@@ -208,6 +215,10 @@ func (s *Server) handleNativeStart(w http.ResponseWriter, r *http.Request) {
 			s.nativeStep(w, r, f, stepCode)
 			return
 		}
+		if slices.Contains(in.Methods, "password") && s.nativePasswordUser(r, f) {
+			s.nativeStep(w, r, f, stepPassword)
+			return
+		}
 	default:
 		// Same answer for a closed registration, a disabled account and an
 		// address shared by several accounts.
@@ -221,7 +232,24 @@ func (s *Server) handleNativeStart(w http.ResponseWriter, r *http.Request) {
 	s.nativeStep(w, r, f, stepCode)
 }
 
-// handleNativeResend sends a new code for a flow waiting on one.
+// nativePasswordUser reports whether the flow's account signs in with its
+// password, as on the pages. Review logins stay code-only, and a failed lookup
+// falls back to the code, as for an app that does not offer a password.
+func (s *Server) nativePasswordUser(r *http.Request, f *flow) bool {
+	b := brandOf(r)
+	if _, review := b.ReviewLogins[f.Email]; review || f.Review || f.UserID == "" {
+		return false
+	}
+	methods, err := s.api.AuthMethods(r.Context(), instance(b), f.UserID)
+	if err != nil {
+		s.log.Error("native auth methods", "error", err)
+		return false
+	}
+	return slices.Contains(methods, zitadel.MethodPassword)
+}
+
+// handleNativeResend sends a new code for a flow waiting on one, or switches a
+// flow waiting on a password to a sign-in code.
 func (s *Server) handleNativeResend(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Flow string `json:"flow"`
@@ -229,9 +257,12 @@ func (s *Server) handleNativeResend(w http.ResponseWriter, r *http.Request) {
 	if !nativeBody(w, r, &in) {
 		return
 	}
-	f, ok := s.nativeFlow(w, r, in.Flow, stepCode)
+	f, ok := s.nativeFlow(w, r, in.Flow, stepCode, stepPassword)
 	if !ok {
 		return
+	}
+	if f.Step == stepPassword {
+		f.CodeKind = kindSignin
 	}
 	if f.Review {
 		s.nativeStep(w, r, f, stepCode) // nothing to send
@@ -305,6 +336,37 @@ func (s *Server) handleNativeCode(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+	}
+	s.nativeComplete(w, r, f, res)
+}
+
+// handleNativePassword checks the account's password and moves the flow to its
+// next step, with the same check and limits as the password page.
+func (s *Server) handleNativePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Flow     string `json:"flow"`
+		Password string `json:"password"`
+	}
+	if !nativeBody(w, r, &in) {
+		return
+	}
+	f, ok := s.nativeFlow(w, r, in.Flow, stepPassword)
+	if !ok {
+		return
+	}
+	res, msg, err := s.checkPassword(r, f, in.Password)
+	if err != nil {
+		s.nativeFailure(w, err)
+		return
+	}
+	switch msg {
+	case "":
+	case msgPasswordLimited:
+		nativeFail(w, nativeRateLimited)
+		return
+	default:
+		nativeFail(w, nativeWrongPassword)
+		return
 	}
 	s.nativeComplete(w, r, f, res)
 }
