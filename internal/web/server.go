@@ -183,6 +183,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST "+nativePrefix+"start", s.handleNativeStart)
 	m.HandleFunc("POST "+nativePrefix+"resend", s.handleNativeResend)
 	m.HandleFunc("POST "+nativePrefix+"code", s.handleNativeCode)
+	m.HandleFunc("POST "+nativePrefix+"password", s.handleNativePassword)
 	m.HandleFunc("POST "+nativePrefix+"totp", s.handleNativeTOTP)
 	m.HandleFunc("POST /login/idp", s.handleIDPStart)
 	m.HandleFunc("GET /login/idp/callback", s.handleIDPCallback)

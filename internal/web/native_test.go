@@ -383,3 +383,197 @@ func TestReviewLoginAbsentByDefault(t *testing.T) {
 		wantError(t, e.nativeCode(r.Flow, "314159"), http.StatusUnprocessableEntity, "wrong_code")
 	}
 }
+
+// nativeStartMethods calls the start endpoint with the methods the app offers.
+func (e *env) nativeStartMethods(ar, email string, methods []string) nativeReply {
+	e.t.Helper()
+	return e.nativeRaw("/login/native/start", map[string]any{"auth_request": ar, "email": email, "methods": methods}, nil)
+}
+
+// nativePassword calls the password endpoint.
+func (e *env) nativePassword(flow, password string) nativeReply {
+	e.t.Helper()
+	return e.nativeRaw("/login/native/password", map[string]string{"flow": flow, "password": password}, nil)
+}
+
+// nativePasswordStart starts a flow that waits for the password of a new password account.
+func nativePasswordStart(t *testing.T, e *env, email string) nativeReply {
+	t.Helper()
+	e.z.addUser(email, "Secret-123", true)
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), email, []string{"code", "password"})
+	wantStep(t, r, "password")
+	return r
+}
+
+// TestNativePasswordStepOffered checks only a password account asked with methods gets the password step, and no mail.
+func TestNativePasswordStepOffered(t *testing.T) {
+	e := nativeEnv(t, true)
+	nativePasswordStart(t, e, "pw@example.com")
+	if e.mail.count() != 0 {
+		t.Fatal("password step sent mail")
+	}
+	e.z.addUser("nopw@example.com", "", true)
+	for _, email := range []string{"nopw@example.com", "new@example.com"} {
+		r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), email, []string{"password"})
+		wantStep(t, r, "code")
+		wantStep(t, e.nativeCode(r.Flow, e.mail.lastCode(t, email)), "done")
+	}
+}
+
+// TestNativeStartWithoutPasswordMethodUnchanged checks old requests and code-only apps still get a code.
+func TestNativeStartWithoutPasswordMethodUnchanged(t *testing.T) {
+	e := nativeEnv(t, true)
+	e.z.addUser("pw@example.com", "Secret-123", true)
+	for i, methods := range [][]string{nil, {}, {"code"}} {
+		ar := e.z.newAuthRequest(nativeClient, nil, nil, "")
+		var r nativeReply
+		if methods == nil {
+			r = e.nativeStart(ar, "pw@example.com")
+		} else {
+			r = e.nativeStartMethods(ar, "pw@example.com", methods)
+		}
+		wantStep(t, r, "code")
+		if e.mail.count() != i+1 {
+			t.Fatalf("methods %v: %d mails", methods, e.mail.count())
+		}
+	}
+}
+
+// TestNativePasswordSignsIn checks a right password returns the callback.
+func TestNativePasswordSignsIn(t *testing.T) {
+	e := nativeEnv(t, true)
+	r := nativePasswordStart(t, e, "pw@example.com")
+	done := e.nativePassword(r.Flow, "Secret-123")
+	wantStep(t, done, "done")
+	if !strings.HasPrefix(done.Callback, "https://rp.test/cb?code=c-") {
+		t.Fatalf("callback = %q", done.Callback)
+	}
+	wantError(t, e.nativePassword(r.Flow, "Secret-123"), http.StatusGone, "expired")
+	if list := e.web.browserSessionsForTest(t, e.browser()); len(list) != 0 {
+		t.Fatalf("browser sessions: %v", list)
+	}
+}
+
+// TestNativePasswordTOTP checks TOTP still follows a right password.
+func TestNativePasswordTOTP(t *testing.T) {
+	e := nativeEnv(t, true)
+	e.z.addUser("totp@example.com", "Secret-123", true).totp = "424242"
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "totp@example.com", []string{"password"})
+	wantStep(t, r, "password")
+	next := e.nativePassword(r.Flow, "Secret-123")
+	wantStep(t, next, "totp")
+	if next.Callback != "" {
+		t.Fatal("callback issued before TOTP")
+	}
+	wantStep(t, e.nativeRaw("/login/native/totp", map[string]string{"flow": next.Flow, "code": "424242"}, nil), "done")
+}
+
+// TestNativeWrongPassword checks a wrong or empty password is refused and the flow stays usable.
+func TestNativeWrongPassword(t *testing.T) {
+	e := nativeEnv(t, true)
+	r := nativePasswordStart(t, e, "pw@example.com")
+	wantError(t, e.nativePassword(r.Flow, "nope"), http.StatusUnprocessableEntity, "wrong_password")
+	wantError(t, e.nativePassword(r.Flow, ""), http.StatusUnprocessableEntity, "wrong_password")
+	wantStep(t, e.nativePassword(r.Flow, "Secret-123"), "done")
+}
+
+// TestNativePasswordRateLimited checks the per-account password limit of the pages applies.
+func TestNativePasswordRateLimited(t *testing.T) {
+	e := nativeEnv(t, true)
+	r := nativePasswordStart(t, e, "pw@example.com")
+	for i := 0; i < DefaultLimits.PasswordPerAccount.Max; i++ {
+		wantError(t, e.nativePassword(r.Flow, "nope"), http.StatusUnprocessableEntity, "wrong_password")
+	}
+	last := e.nativePassword(r.Flow, "Secret-123")
+	wantError(t, last, http.StatusTooManyRequests, "rate_limited")
+	if last.Retry == "" {
+		t.Fatal("no Retry-After")
+	}
+	// The limit is per account, so a new flow is limited too.
+	again := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "pw@example.com", []string{"password"})
+	wantError(t, e.nativePassword(again.Flow, "Secret-123"), http.StatusTooManyRequests, "rate_limited")
+	// The web pages share the counter.
+	b := e.browser()
+	p := b.post(b.start(e.z.newAuthRequest("web", nil, nil, "")), "/login/email", map[string][]string{"email": {"pw@example.com"}})
+	p = b.post(p, "/login/password", map[string][]string{"password": {"Secret-123"}})
+	if p.status != http.StatusTooManyRequests {
+		t.Fatalf("web password not limited: %d", p.status)
+	}
+}
+
+// TestNativePasswordResendSwitchesToCode checks "send me a code instead".
+func TestNativePasswordResendSwitchesToCode(t *testing.T) {
+	e := nativeEnv(t, true)
+	r := nativePasswordStart(t, e, "pw@example.com")
+	code := e.nativeRaw("/login/native/resend", map[string]string{"flow": r.Flow}, nil)
+	wantStep(t, code, "code")
+	if e.mail.count() != 1 {
+		t.Fatalf("%d mails", e.mail.count())
+	}
+	wantError(t, e.nativePassword(code.Flow, "Secret-123"), http.StatusGone, "expired")
+	wantStep(t, e.nativeCode(code.Flow, e.mail.lastCode(t, "pw@example.com")), "done")
+}
+
+// TestNativePasswordStepGuards checks each route only takes flows at its own step.
+func TestNativePasswordStepGuards(t *testing.T) {
+	e := nativeEnv(t, true)
+	e.z.addUser("nopw@example.com", "", true)
+	codeFlow := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "nopw@example.com", []string{"password"})
+	wantStep(t, codeFlow, "code")
+	wantError(t, e.nativePassword(codeFlow.Flow, "anything"), http.StatusGone, "expired")
+	pw := nativePasswordStart(t, e, "pw@example.com")
+	wantError(t, e.nativeCode(pw.Flow, "123456"), http.StatusGone, "expired")
+	wantError(t, e.nativeRaw("/login/native/totp", map[string]string{"flow": pw.Flow, "code": "123456"}, nil), http.StatusGone, "expired")
+	wantError(t, e.nativePassword("forged", "Secret-123"), http.StatusGone, "expired")
+}
+
+// TestNativePasswordClientAllowlist checks the allowlist holds for the password step.
+func TestNativePasswordClientAllowlist(t *testing.T) {
+	e := nativeEnv(t, true)
+	e.z.addUser("pw@example.com", "Secret-123", true)
+	e.z.native["other"] = true
+	wantError(t, e.nativeStartMethods(e.z.newAuthRequest("other", nil, nil, ""), "pw@example.com", []string{"password"}),
+		http.StatusForbidden, "client_not_allowed")
+	f := newFlow(e.z.newAuthRequest("other", nil, nil, ""))
+	f.Native, f.ClientID, f.Email, f.UserID, f.Step = true, "other", "pw@example.com", e.z.user("pw@example.com").UserID, stepPassword
+	sealed, err := e.web.sealer.Seal(nativeFlowPurpose(brandForTest(t, e)), f, flowTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, e.nativePassword(sealed, "Secret-123"), http.StatusForbidden, "client_not_allowed")
+	wantError(t, e.nativeRaw("/login/native/resend", map[string]string{"flow": sealed}, nil), http.StatusForbidden, "client_not_allowed")
+	wantError(t, e.nativeRaw("/login/native/password", map[string]string{"flow": sealed, "password": "x"},
+		map[string]string{"Origin": e.srv.URL}), http.StatusForbidden, "")
+	if e.mail.count() != 0 {
+		t.Fatal("mail sent")
+	}
+}
+
+// TestNativePasswordNotForReviewLogins checks review logins stay code-only with methods.
+func TestNativePasswordNotForReviewLogins(t *testing.T) {
+	e := reviewEnv(t)
+	e.z.user("review@example.com").password = "Secret-123"
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "review@example.com", []string{"password"})
+	wantStep(t, r, "code")
+	wantStep(t, e.nativeCode(r.Flow, "314159"), "done")
+}
+
+// TestNativePasswordNotForReviewOrg checks review organization users stay code-only with methods.
+func TestNativePasswordNotForReviewOrg(t *testing.T) {
+	e, _, _ := hookEnv(t, true)
+	e.z.user("reviewer@example.com").password = "Secret-123"
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "reviewer@example.com", []string{"password"})
+	wantStep(t, r, "code")
+	if e.mail.count() != 0 {
+		t.Fatal("mail sent")
+	}
+	wantStep(t, e.nativeCode(r.Flow, "123456"), "done")
+}
+
+// TestNativePasswordDisabledAccountNeutral checks a locked password account gets the usual neutral answer.
+func TestNativePasswordDisabledAccountNeutral(t *testing.T) {
+	e := nativeEnv(t, false)
+	e.z.addUser("locked@example.com", "Secret-123", true).State = zitadel.UserStateLocked
+	wantError(t, e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "locked@example.com", []string{"password"}),
+		http.StatusForbidden, "unavailable")
+}
