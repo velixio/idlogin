@@ -16,9 +16,10 @@ import (
 // reads the auth request ID from the redirect; the response here carries the
 // callback URL the browser would have been sent to, and the app redeems it
 // with its PKCE verifier. An app that lists "password" in its start methods
-// gets a password step for an account that has a password, as on the pages
-// (review accounts and review logins excepted), and can switch that step to an
-// email code with resend; everyone else gets an email code. TOTP is still
+// gets a password step for an account that has a password, as on the pages,
+// and for a review organization user, whose password vssaas checks (review
+// logins excepted); it can switch that step to an email code with resend
+// (for a review user, the fixed code); everyone else gets an email code. TOTP is still
 // enforced; the pages' required set-password step is not. It uses the same
 // code store, password check, attempt counters and rate limits as the pages,
 // and no cookies.
@@ -210,9 +211,14 @@ func (s *Server) handleNativeStart(w http.ResponseWriter, r *http.Request) {
 	case len(users) == 1 && users[0].Usable():
 		kind, f.UserID = kindSignin, users[0].UserID
 		if s.isReviewUser(&users[0]) {
-			// Code-only; nothing is mailed and the checker verifies the code.
+			// Nothing is mailed: the checker verifies the fixed code or,
+			// when the app offers it, the review account's password.
 			f.Review, f.CodeKind = true, kindSignin
-			s.nativeStep(w, r, f, stepCode)
+			step := stepCode
+			if slices.Contains(in.Methods, "password") {
+				step = stepPassword
+			}
+			s.nativeStep(w, r, f, step)
 			return
 		}
 		if slices.Contains(in.Methods, "password") && s.nativePasswordUser(r, f) {
@@ -341,7 +347,8 @@ func (s *Server) handleNativeCode(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleNativePassword checks the account's password and moves the flow to its
-// next step, with the same check and limits as the password page.
+// next step, with the same check and limits as the password page. A review
+// user's password is checked by vssaas, not Zitadel.
 func (s *Server) handleNativePassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Flow     string `json:"flow"`
@@ -354,7 +361,11 @@ func (s *Server) handleNativePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, msg, err := s.checkPassword(r, f, in.Password)
+	check := s.checkPassword
+	if f.Review {
+		check = s.checkReviewPassword
+	}
+	res, msg, err := check(r, f, in.Password)
 	if err != nil {
 		s.nativeFailure(w, err)
 		return
@@ -363,6 +374,9 @@ func (s *Server) handleNativePassword(w http.ResponseWriter, r *http.Request) {
 	case "":
 	case msgPasswordLimited:
 		nativeFail(w, nativeRateLimited)
+		return
+	case msgCheckUnavailable:
+		nativeFail(w, nativeTemporary)
 		return
 	default:
 		nativeFail(w, nativeWrongPassword)
