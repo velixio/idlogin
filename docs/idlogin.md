@@ -152,8 +152,9 @@ old one. A route given a flow at another step answers `expired`.
 **Passwords.** `methods` lists what the app can show. With `"password"` in it, an
 active account that has a password gets `{step: "password", flow}` and no email,
 just as the email page leads to the password page. Every other address, and any
-request without `"password"`, gets an email code as before. Review logins and the
-review organization stay code-only. The password check, its 10-per-account and
+request without `"password"`, gets an email code as before. Review logins stay
+code-only; a review organization user gets the password step too, checked by vssaas
+(see below). The password check, its 10-per-account and
 50-per-IP limits (shared with the password page) and Zitadel's own lockout policy
 are those of the page: a wrong or empty password is `wrong_password`, the limit is
 `rate_limited`, and an account Zitadel has locked gets `unavailable` on the next
@@ -181,13 +182,19 @@ control, give the account no special access, and change the code after each revi
 
 **Review organization.** With `LOGIN_REVIEW_ORG_ID`, `LOGIN_REVIEW_CHECK_URL` and
 `LOGIN_REVIEW_CHECK_KEY_FILE` all set (set one and startup fails), a user whose
-Zitadel resource owner is that organization signs in by code only, on the pages and
-on the JSON API. No email is sent and no code is stored here; the typed code (spaces
+Zitadel resource owner is that organization signs in by code on the pages and on the
+JSON API, or, on the JSON API when the app lists `"password"`, with the review
+account's password. No email is sent and no code is stored here; the typed code (spaces
 ignored, per-IP check limit applied) goes to the check URL, signed with the shared key
 (2-second timeout, no retry, no redirects). `ok` signs in exactly like a correct email
 code; `wrong`, `locked` and `disabled` show the usual wrong-code message; an error or
 timeout shows "We could not check the code. Try again in a moment." (API: `temporary`).
-A password on such an account is ignored. Resend sends nothing. Other users and the
+The password step works the same way: the typed password (the password step's
+per-account and per-IP limits applied) goes to the check URL as `password` in place of
+`code`; `ok` signs in like a right code, `wrong`, `locked` and `disabled` are
+`wrong_password`, and an error is `temporary`. vssaas counts a wrong password like a
+wrong code. A Zitadel password on such an account is never consulted. Resend sends
+nothing; on the password step it switches to the fixed code. Other users and the
 case where the settings are absent are unchanged.
 
 ## Security model

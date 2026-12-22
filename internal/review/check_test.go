@@ -108,3 +108,20 @@ func TestRedirectNotFollowed(t *testing.T) {
 		t.Fatalf("redirect followed: err=%v hit=%v", err, hit)
 	}
 }
+
+func TestCheckPasswordSendsPasswordNotCode(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != `{"zitadel_user_id":"u1","password":"abcdefghjkmnpqrs","app":"native"}` {
+			t.Errorf("body %s", body)
+		}
+		w.Write([]byte(`{"result":"wrong"}`))
+	})
+	res, err := c.CheckPassword(context.Background(), "u1", "abcdefghjkmnpqrs", "native")
+	if err != nil || res != ResultWrong {
+		t.Fatalf("%v %v", res, err)
+	}
+	if _, err := c.CheckPassword(context.Background(), "u1", "", "native"); err == nil {
+		t.Fatal("an empty password must not be sent")
+	}
+}

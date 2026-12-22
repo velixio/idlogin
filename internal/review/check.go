@@ -1,6 +1,6 @@
-// Package review asks the vssaas API whether the fixed sign-in code of an app
-// store review account is right. The request is signed with a shared key; the
-// code is never logged or kept here.
+// Package review asks the vssaas API whether the fixed sign-in code, or the
+// password, of an app store review account is right. The request is signed
+// with a shared key; the code and password are never logged or kept here.
 package review
 
 import (
@@ -53,16 +53,30 @@ func New(url string, key []byte, client *http.Client) *Checker {
 }
 
 type checkBody struct {
-	UserID string `json:"zitadel_user_id"`
-	Code   string `json:"code"`
-	App    string `json:"app"`
+	UserID   string `json:"zitadel_user_id"`
+	Code     string `json:"code,omitempty"`
+	Password string `json:"password,omitempty"`
+	App      string `json:"app"`
 }
 
 // Check asks whether code is right for the Zitadel user. app is "web" or
 // "native". Any transport problem, non-200 status, oversized or unknown
 // answer is an error: the caller must not let the user in.
 func (c *Checker) Check(ctx context.Context, userID, code, app string) (Result, error) {
-	body, err := json.Marshal(checkBody{UserID: userID, Code: code, App: app})
+	return c.check(ctx, checkBody{UserID: userID, Code: code, App: app})
+}
+
+// CheckPassword is Check for the review account's password. vssaas counts a
+// wrong password like a wrong code.
+func (c *Checker) CheckPassword(ctx context.Context, userID, password, app string) (Result, error) {
+	if password == "" {
+		return "", errors.New("review check: empty password")
+	}
+	return c.check(ctx, checkBody{UserID: userID, Password: password, App: app})
+}
+
+func (c *Checker) check(ctx context.Context, in checkBody) (Result, error) {
+	body, err := json.Marshal(in)
 	if err != nil {
 		return "", errors.New("review check: encode request")
 	}

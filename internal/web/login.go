@@ -606,6 +606,46 @@ func (s *Server) checkReviewCode(r *http.Request, f *flow, code, app string) str
 	return msgCodeWrong // wrong, locked and disabled look the same
 }
 
+// checkReviewPassword is checkPassword for a review organization user: the
+// same limits, then vssaas checks the password (counted with the code's
+// lockout) and a session is made as for a right code. Wrong, locked and
+// disabled look the same; the password is never logged.
+func (s *Server) checkReviewPassword(r *http.Request, f *flow, password string) (*zitadel.SessionResult, string, error) {
+	b := brandOf(r)
+	ctx := r.Context()
+	if password == "" || len(password) > 512 {
+		return nil, msgPasswordEmpty, nil
+	}
+	if ok, err := s.store.Allow(ctx,
+		s.limit(s.limits.PasswordPerAccount, "pw:user:"+b.ID+":"+f.UserID),
+		s.limit(s.limits.PasswordPerIP, "pw:ip:"+s.clientIP(r))); err != nil || !ok {
+		return nil, msgPasswordLimited, nil
+	}
+	if s.review == nil || f.UserID == "" {
+		return nil, msgCheckUnavailable, nil
+	}
+	app := "web"
+	if f.Native {
+		app = "native"
+	}
+	verdict, err := s.review.CheckPassword(ctx, f.UserID, password, app)
+	if err != nil {
+		s.log.Error("review password check", "error", err)
+		return nil, msgCheckUnavailable, nil
+	}
+	if verdict != review.ResultOK {
+		return nil, msgPasswordWrong, nil
+	}
+	res, err := s.codeSession(ctx, b, f.UserID, s.lifetime(f))
+	if err != nil {
+		if zitadel.IsRejected(err) {
+			return nil, "", errUnavailable
+		}
+		return nil, "", err
+	}
+	return res, "", nil
+}
+
 func (s *Server) handleCode(w http.ResponseWriter, r *http.Request) {
 	f, ok := s.formFlow(w, r)
 	if !ok {

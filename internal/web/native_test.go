@@ -558,16 +558,86 @@ func TestNativePasswordNotForReviewLogins(t *testing.T) {
 	wantStep(t, e.nativeCode(r.Flow, "314159"), "done")
 }
 
-// TestNativePasswordNotForReviewOrg checks review organization users stay code-only with methods.
-func TestNativePasswordNotForReviewOrg(t *testing.T) {
-	e, _, _ := hookEnv(t, true)
-	e.z.user("reviewer@example.com").password = "Secret-123"
+// TestNativeReviewOrgPasswordCheckedByVssaas checks a review organization user
+// offered a password gets the password step, no mail, and that vssaas, not
+// Zitadel, decides the password.
+func TestNativeReviewOrgPasswordCheckedByVssaas(t *testing.T) {
+	e, fc, uid := hookEnv(t, true)
+	e.z.user("reviewer@example.com").password = "Zitadel-Secret-1" // never consulted
 	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "reviewer@example.com", []string{"password"})
-	wantStep(t, r, "code")
+	wantStep(t, r, "password")
+	fc.set("wrong", http.StatusOK)
+	wantError(t, e.nativePassword(r.Flow, "Zitadel-Secret-1"), http.StatusUnprocessableEntity, "wrong_password")
+	fc.set("ok", http.StatusOK)
+	wantStep(t, e.nativePassword(r.Flow, "abcdefghjkmnpqrs"), "done")
 	if e.mail.count() != 0 {
 		t.Fatal("mail sent")
 	}
+	calls := fc.callList()
+	if len(calls) != 2 || calls[1]["zitadel_user_id"] != uid || calls[1]["password"] != "abcdefghjkmnpqrs" ||
+		calls[1]["app"] != "native" || calls[1]["code"] != "" {
+		t.Fatalf("checker calls: %v", calls)
+	}
+}
+
+// TestNativeReviewOrgPasswordRefusals checks locked and disabled read as a
+// wrong password and a checker failure as temporary, never as a sign-in.
+func TestNativeReviewOrgPasswordRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		result string
+		status int
+		code   string
+		http   int
+	}{
+		{"locked", http.StatusOK, "wrong_password", http.StatusUnprocessableEntity},
+		{"disabled", http.StatusOK, "wrong_password", http.StatusUnprocessableEntity},
+		{"ok", http.StatusServiceUnavailable, "temporary", http.StatusServiceUnavailable},
+		{"maybe", http.StatusOK, "temporary", http.StatusServiceUnavailable},
+	} {
+		e, fc, _ := hookEnv(t, true)
+		r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "reviewer@example.com", []string{"password"})
+		fc.set(tc.result, tc.status)
+		wantError(t, e.nativePassword(r.Flow, "abcdefghjkmnpqrs"), tc.http, tc.code)
+	}
+}
+
+// TestNativeReviewOrgPasswordSwitchesToFixedCode checks "use a code instead"
+// from the password step mails nothing and takes the fixed code.
+func TestNativeReviewOrgPasswordSwitchesToFixedCode(t *testing.T) {
+	e, fc, _ := hookEnv(t, true)
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "reviewer@example.com", []string{"password"})
+	wantStep(t, r, "password")
+	r = e.nativeRaw("/login/native/resend", map[string]string{"flow": r.Flow}, nil)
+	wantStep(t, r, "code")
 	wantStep(t, e.nativeCode(r.Flow, "123456"), "done")
+	if e.mail.count() != 0 {
+		t.Fatal("mail sent")
+	}
+	if calls := fc.callList(); len(calls) != 1 || calls[0]["code"] != "123456" {
+		t.Fatalf("checker calls: %v", calls)
+	}
+}
+
+// TestNativeReviewOrgCodeWithoutPasswordMethod checks an app that does not
+// offer a password still gets the fixed code step.
+func TestNativeReviewOrgCodeWithoutPasswordMethod(t *testing.T) {
+	e, _, _ := hookEnv(t, true)
+	r := e.nativeStart(e.z.newAuthRequest(nativeClient, nil, nil, ""), "reviewer@example.com")
+	wantStep(t, r, "code")
+	wantStep(t, e.nativeCode(r.Flow, "123456"), "done")
+}
+
+// TestNativeCustomerPasswordNotSentToChecker checks a customer's password goes
+// to Zitadel only.
+func TestNativeCustomerPasswordNotSentToChecker(t *testing.T) {
+	e, fc, _ := hookEnv(t, true)
+	e.z.user("customer@example.com").password = "Secret-123"
+	r := e.nativeStartMethods(e.z.newAuthRequest(nativeClient, nil, nil, ""), "customer@example.com", []string{"password"})
+	wantStep(t, r, "password")
+	wantStep(t, e.nativePassword(r.Flow, "Secret-123"), "done")
+	if len(fc.callList()) != 0 {
+		t.Fatal("a customer's password reached the review checker")
+	}
 }
 
 // TestNativePasswordDisabledAccountNeutral checks a locked password account gets the usual neutral answer.
